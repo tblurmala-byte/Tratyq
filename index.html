@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Учёт трат</title>
+<meta name="claude:search" content="Простое приложение для учёта трат в евро на русском. Можно добавить сумму и категорию, посмотреть итог за месяц, удалить запись и сделать резервную копию.">
+<style>
+:root{color-scheme:light;--bg:#eef3f1;--card:#fff;--ink:#14302a;--mute:#53706a;--line:#cbdad5;--acc:#0f6b57;--on:#fff;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#0f1c19;--card:#182b26;--ink:#e6f1ed;--mute:#9db8b0;--line:#2e4a42;--acc:#5fd0b0;--on:#08211b}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#0f1c19;--card:#182b26;--ink:#e6f1ed;--mute:#9db8b0;--line:#2e4a42;--acc:#5fd0b0;--on:#08211b}
+html{scroll-padding-top:env(safe-area-inset-top,0);overflow-y:scroll;overflow-x:hidden;scrollbar-gutter:stable}
+textarea{resize:vertical}
+*,*:before,*:after{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+main{max-width:460px;margin:auto;padding:20px 16px}
+h1{font-size:16px;margin:0;color:var(--mute)}
+#total{font-size:48px;font-weight:700;margin:4px 0 16px;font-variant-numeric:tabular-nums}
+input,select,button,textarea{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:11px;width:100%}
+form{display:grid;gap:8px}
+button{cursor:pointer}
+.go{background:var(--acc);color:var(--on);border:0;font-weight:600}
+ul{list-style:none;padding:0;margin:16px 0}
+li{display:flex;gap:10px;align-items:center;border-bottom:1px solid var(--line);padding:8px 0}
+li span{flex:1}
+li small{display:block;color:var(--mute)}
+li button{width:auto;padding:6px 10px}
+details{color:var(--mute)}
+details>*{margin-top:8px}
+</style>
+</head>
+<body>
+<main>
+<select id="per" aria-label="Период" style="margin-bottom:8px"><option value="w">Неделя</option><option value="m" selected>Месяц</option><option value="q">Квартал</option><option value="y">Год</option></select>
+<div style="display:flex;gap:8px;align-items:center;text-align:center"><button id="prev" style="width:48px" aria-label="Назад">‹</button><h1 id="month" style="flex:1"></h1><button id="next" style="width:48px" aria-label="Вперёд">›</button></div>
+<div id="total"></div>
+<form id="f">
+<input id="sum" inputmode="decimal" placeholder="Сумма, €" aria-label="Сумма в евро" required>
+<select id="cat" aria-label="Категория"></select>
+<input id="note" maxlength="100" placeholder="Заметка (необязательно)" aria-label="Заметка">
+<input id="date" type="date" aria-label="Дата траты" required>
+<button class="go" id="go">Добавить трату</button>
+<button type="button" id="cancel" hidden>Отменить изменение</button>
+</form>
+<p id="msg" role="status"></p>
+<div id="stats"></div>
+<ul id="list"></ul>
+<details style="margin-bottom:12px">
+<summary>Свои категории</summary>
+<input id="nc" maxlength="30" placeholder="Название категории" aria-label="Новая категория">
+<button id="ca">Добавить категорию</button>
+<select id="dc" aria-label="Моя категория"></select>
+<button id="cd">Удалить категорию</button>
+</details>
+<details style="margin-bottom:12px">
+<summary>Лимиты на месяц</summary>
+<select id="lc" aria-label="Категория лимита"></select>
+<input id="lv" inputmode="decimal" placeholder="Лимит, € (пусто = без лимита)" aria-label="Лимит в евро">
+<button id="ls">Сохранить лимит</button>
+</details>
+<details>
+<summary>Резервная копия</summary>
+<textarea id="bk" rows="4" aria-label="Текст копии"></textarea>
+<button id="save">Показать копию</button>
+<button id="load">Восстановить из текста</button>
+</details>
+<dialog id="dlg" style="width:min(92vw,420px);max-height:80%;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:12px">
+<h2 id="dt" style="margin:0;font-size:18px"></h2>
+<ul id="dl" style="overflow-wrap:anywhere"></ul>
+<form method="dialog"><button>Закрыть</button></form>
+</dialog>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let items=[],shift=0,editing=null,limits={},cats=[],full=false;
+try{cats=JSON.parse(localStorage.getItem('cats'))||[]}catch(e){}
+try{limits=JSON.parse(localStorage.getItem('limits'))||{}}catch(e){}
+try{items=JSON.parse(localStorage.getItem('trati'))||[]}catch(e){}
+const eur=c=>(c/100).toLocaleString('ru-RU',{style:'currency',currency:'EUR'});
+function store(){try{localStorage.setItem('trati',JSON.stringify(items));localStorage.setItem('limits',JSON.stringify(limits));localStorage.setItem('cats',JSON.stringify(cats))}catch(e){$('msg').textContent='Не удалось сохранить на этом устройстве. Скопируйте резервную копию.'}}
+const base=['Еда','Транспорт','Жильё','Развлечения','Другое'];
+function fill(id,list){const s=$(id),v=s.value;s.textContent='';list.forEach(n=>s.add(new Option(n)));if(list.includes(v))s.value=v}
+function draw(){
+  const all=[...new Set([...base,...cats,...items.map(i=>i.k),...Object.keys(limits)])].filter(n=>n!='Другое').concat('Другое');
+  fill('cat',all);fill('lc',all);fill('dc',cats);
+  const now=new Date();
+  const p=$('per').value,y=now.getFullYear(),m=now.getMonth();
+  let from,to,label;
+  const day=d=>d.toLocaleDateString('ru-RU');
+  if(p=='w'){
+    const d=now.getDate()-(now.getDay()+6)%7+7*shift;
+    from=new Date(y,m,d);to=new Date(y,m,d+7);label=day(from)+' – '+day(new Date(y,m,d+6));
+  }else if(p=='m'){
+    from=new Date(y,m+shift,1);to=new Date(y,m+shift+1,1);label=from.toLocaleDateString('ru-RU',{month:'long',year:'numeric'});
+  }else if(p=='q'){
+    const q=m-m%3+3*shift;
+    from=new Date(y,q,1);to=new Date(y,q+3,1);label=(from.getMonth()/3+1)+'-й квартал '+from.getFullYear();
+  }else{
+    from=new Date(y+shift,0,1);to=new Date(y+shift+1,0,1);label=from.getFullYear()+' год';
+  }
+  const shown=items.filter(i=>i.t>=from&&i.t<to).sort((a,b)=>a.t-b.t);
+  const total=shown.reduce((s,i)=>s+i.c,0);
+  $('month').textContent=label;
+  $('total').textContent=eur(total);
+  $('next').disabled=shift>=0;
+  const by={};
+  shown.forEach(i=>by[i.k]=(by[i.k]||0)+i.c);
+  if(p=='m')for(const k in limits)by[k]=by[k]||0;
+  $('stats').textContent='';
+  const strip=document.createElement('div'),leg=document.createElement('div');
+  strip.style.cssText='display:flex;height:26px;border-radius:8px;overflow:hidden;background:var(--line)';
+  leg.style.cssText='display:flex;flex-wrap:wrap;gap:2px 10px;margin-top:6px';
+  if(Object.keys(by).length)$('stats').append(strip,leg);
+  Object.entries(by).sort((a,b)=>b[1]-a[1]).forEach(([k,c])=>{
+    const row=document.createElement('button'),bar=document.createElement('span');
+    row.textContent=k+': '+(total?Math.round(c/total*100):0)+'% ('+eur(c)+') ›';
+    const L=p=='m'&&limits[k];
+    if(L)row.textContent+=c>L?' Лимит '+eur(L)+' превышен на '+eur(c-L):' Из '+eur(L)+', осталось '+eur(L-c);
+    const palette=['#c62828','#1565c0','#2e7d32','#6a1b9a','#b26a00','#00796b','#5d4037','#283593','#557a12'];
+    const color=k=='Другое'?'#666':palette[all.indexOf(k)%palette.length],full=row.textContent.replace(' ›','');
+    const pct=total?Math.round(c/total*100):0,dot=document.createElement('span');
+    dot.style.cssText='display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:4px;background:'+color;
+    row.textContent=k+(L&&c>L?' (сверх лимита)':'');row.prepend(dot);
+    row.style.cssText='width:auto;padding:3px 0;font-size:13px;border:0;background:none';
+    row.onclick=()=>{
+      $('dt').textContent=full;
+      $('dl').textContent='';
+      shown.filter(i=>i.k==k).reverse().forEach(i=>{
+        const li=document.createElement('li'),info=document.createElement('span'),d=document.createElement('small'),s=document.createElement('b');
+        info.textContent=i.n||'Без заметки';d.textContent=day(new Date(i.t));info.append(d);s.textContent=eur(i.c);
+        li.append(info,s);$('dl').append(li);
+      });
+      $('dlg').showModal();
+    };
+    bar.style.cssText='display:flex;align-items:center;justify-content:center;overflow:hidden;cursor:pointer;color:#fff;font-size:12px;font-weight:600;width:'+(total?c/total*100:0)+'%;background:'+color;
+    bar.textContent=pct>=8?pct+'%':'';bar.onclick=row.onclick;
+    strip.append(bar);leg.append(row);
+  });
+  $('list').textContent='';
+  if(!shown.length){$('list').textContent='За этот период трат нет.';return}
+  [...shown].reverse().slice(0,full?shown.length:7).forEach(i=>{
+    const li=document.createElement('li'),name=document.createElement('span'),date=document.createElement('small'),sum=document.createElement('b'),del=document.createElement('button');
+    name.textContent=i.n?i.k+': '+i.n:i.k;name.style.overflowWrap='anywhere';name.style.minWidth=0;date.textContent=new Date(i.t).toLocaleDateString('ru-RU');name.append(date);
+    sum.textContent=eur(i.c);del.textContent='Удалить';
+    del.onclick=()=>{if(del.textContent!='Точно?'){del.textContent='Точно?';return}items.splice(items.indexOf(i),1);if(editing==i)reset();store();draw()};
+    const ed=document.createElement('button');ed.textContent='Изменить';
+    ed.onclick=()=>{editing=i;$('sum').value=(i.c/100).toFixed(2);$('cat').value=i.k;$('note').value=i.n||'';$('date').value=new Date(i.t).toLocaleDateString('sv');$('go').textContent='Сохранить изменения';$('cancel').hidden=false;$('f').scrollIntoView()};
+    li.append(name,sum,ed,del);li.style.flexWrap='wrap';$('list').append(li);
+  });
+  if(shown.length>7){const more=document.createElement('button');more.textContent=full?'Свернуть список':'Показать все ('+shown.length+')';more.style.marginTop='8px';more.onclick=()=>{full=!full;draw()};$('list').append(more)}
+}
+$('f').onsubmit=e=>{
+  e.preventDefault();
+  const c=Math.round(parseFloat($('sum').value.replace(',','.'))*100);
+  if(!(c>0)){$('msg').textContent='Введите сумму больше нуля, например 4,50.';return}
+  $('msg').textContent='';
+  const was=!!editing;
+  put({c,k:$('cat').value,n:$('note').value.trim(),t:new Date($('date').value+'T12:00').getTime()});
+  $('msg').textContent=(was?'Изменения сохранены, дата: ':'Трата добавлена за ')+new Date($('date').value+'T12:00').toLocaleDateString('ru-RU')+'.';
+  reset();store();draw();
+};
+const today=()=>new Date().toLocaleDateString('sv');
+function put(r){if(editing)items[items.indexOf(editing)]=r;else items.push(r)}
+function reset(){editing=null;$('sum').value='';$('note').value='';$('date').value=today();$('go').textContent='Добавить трату';$('cancel').hidden=true}
+$('cancel').onclick=reset;
+$('ca').onclick=()=>{const n=$('nc').value.trim();if(!n)return;if(!base.includes(n)&&!cats.includes(n))cats.push(n);$('nc').value='';store();draw();$('cat').value=n;$('msg').textContent='Категория добавлена: '+n};
+$('cd').onclick=()=>{const n=$('dc').value;if(!n)return;cats=cats.filter(c=>c!=n);delete limits[n];store();draw();$('msg').textContent='Категория удалена: '+n};
+$('ls').onclick=()=>{const v=Math.round(parseFloat($('lv').value.replace(',','.'))*100),k=$('lc').value;if(v>0)limits[k]=v;else if(!$('lv').value.trim())delete limits[k];else{$('msg').textContent='Лимит должен быть числом больше нуля.';return}$('lv').value='';$('msg').textContent='Лимит обновлён.';store();draw()};
+$('date').value=$('date').max=today();
+$('per').onchange=()=>{shift=0;full=false;draw()};
+$('prev').onclick=()=>{shift--;full=false;draw()};
+$('next').onclick=()=>{shift++;full=false;draw()};
+$('save').onclick=()=>{$('bk').value=JSON.stringify({items,limits,cats});$('bk').select()};
+$('load').onclick=()=>{
+  try{
+    const o=JSON.parse($('bk').value),a=Array.isArray(o)?o:o.items;
+    if(!Array.isArray(a)||!a.every(i=>i&&i.c>0&&typeof i.k=='string'&&i.t))throw 0;
+    items=a;if(o.limits)limits=o.limits;if(o.cats)cats=o.cats;reset();store();draw();$('msg').textContent='Траты восстановлены.';
+  }catch(e){$('msg').textContent='Это не похоже на копию. Вставьте текст копии целиком.'}
+};
+draw();
+</script>
+</body>
+</html>
